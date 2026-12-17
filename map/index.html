@@ -332,7 +332,11 @@ function askCases(){
 function cstat(html){$('cstat').innerHTML=html;}
 function techColor(t){
   const r=Object.values(regions).find(r=>r.tech===t);if(r&&r.color)return r.color;
-  const i=TECHS.indexOf(t);return COLORS[(i<0?TECHS.length:i)%COLORS.length];
+  // no region: a color no region uses, so it never looks like another technician
+  const used=new Set(Object.values(regions).map(r=>String(r.color||'').toLowerCase()));
+  const extra=['#111827','#a16207','#0f766e','#9333ea','#be123c','#4d7c0f','#1d4ed8','#c2410c'].concat(COLORS).filter(c=>!used.has(c));
+  const none=[...new Set((caseData&&caseData.cases||[]).map(k=>k.t))].filter(x=>!Object.values(regions).some(r=>r.tech===x)).sort();
+  const i=Math.max(0,none.indexOf(t));return extra[i%extra.length]||'#111827';
 }
 function caseList(){
   if(!caseData||!Array.isArray(caseData.cases))return [];
