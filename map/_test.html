@@ -1,0 +1,13 @@
+<!DOCTYPE html><html lang="he" dir="rtl"><meta charset="utf-8"><title>בדיקה זמנית</title>
+<body><p>דף בדיקה זמני עם נתונים מומצאים.</p><button id="o">פתח מפה</button><div id="log"></div>
+<script>
+const T=new Date(),iso=d=>d.toISOString().slice(0,10),td=iso(T),tm=iso(new Date(T.getTime()+86400000)),ys=iso(new Date(T.getTime()-86400000*3));
+const data={at:Date.now(),today:td,err:'',cases:[
+{c:'TEST1',t:'שי בוסקילה',d:td,k:'תקלה',p:'קופות',cust:'לקוח בדיקה א',s:'4',city:'רחובות',ll:[31.89525,34.81056],a:'',bc:false},
+{c:'TEST2',t:'יאיר לויאני',d:td,k:'התקנה',p:'קופות',cust:'לקוח בדיקה ב',s:'24',city:'רחובות',ll:[31.89525,34.81056],a:'',bc:false},
+{c:'TEST3',t:'דימיטרי דוידוף',d:tm,k:'תקלה',p:'ברקוד',cust:'לקוח בדיקה ג',s:'48',city:'רחובות',ll:[31.89525,34.81056],a:'',bc:true},
+{c:'TEST4',t:'ירון דוקטורי',d:ys,k:'תקלה',p:'מדפסות',cust:'לקוח בדיקה ד',s:'',city:'חיפה',ll:[32.81912,34.99839],a:'',bc:false},
+{c:'TEST5',t:'גיא אלתר',d:tm,k:'תקלה',p:'קופות',cust:'לקוח בדיקה ה',s:'24',city:'',ll:null,a:'אילת',bc:false}]};
+let n=0;window.addEventListener('message',e=>{if(e.origin!==location.origin)return;if(e.data&&e.data.__dmap==='ready'){n++;document.getElementById('log').textContent='ready '+n;e.source.postMessage({__dmap:'cases',data},location.origin);}});
+document.getElementById('o').onclick=()=>window.open('./','dangot_regions_map');
+</script></body></html>

@@ -30,6 +30,20 @@
   .colors{display:flex;gap:5px;flex-wrap:wrap}
   .colors span{width:20px;height:20px;border-radius:5px;cursor:pointer;border:2px solid transparent}
   .colors span.on{border-color:#0f172a}
+  .crow{display:flex;align-items:center;gap:6px;margin:3px 0;padding:2px 4px;border-radius:6px;cursor:pointer}
+  .crow:hover{background:#f1f5f9}
+  .crow.off{opacity:.4}
+  .crow .n{margin-inline-start:auto;color:#475569;font-size:12.5px}
+  .flag{color:#b91c1c;font-weight:600}
+  .frow{margin:3px 0;padding:3px 6px;border-radius:6px;background:#fef2f2;cursor:pointer;line-height:1.4}
+  .frow:hover{background:#fee2e2}
+  #cstat{line-height:1.45}
+  .iw{direction:rtl;font-family:system-ui,'Segoe UI',Arial,sans-serif;font-size:13.5px;line-height:1.5;min-width:210px;max-width:280px;color:#0f172a}
+  .iw .cn{font-size:15px;font-weight:800}
+  .iw .cu{font-weight:600;margin:2px 0}
+  .iw .chip{display:inline-block;padding:1px 7px;border-radius:999px;background:#eef2f7;font-size:12px;margin:2px 0 2px 4px}
+  .iw .chip.inst{background:#e0f2fe}.iw .chip.fault{background:#fef3c7}
+  .iw .oth{margin-top:6px;padding-top:6px;border-top:1px solid #eef1f5;font-size:12.5px;color:#334155}
 </style>
 </head>
 <body>
@@ -57,6 +71,16 @@
       <button id="cancelBtn">ביטול</button>
       <button class="dan" id="delBtn">מחק אזור</button>
     </div>
+  </div>
+
+  <div class="sec" id="caseBox">
+    <div class="row"><b style="flex:1">קריאות פתוחות</b>
+      <label class="muted"><input type="checkbox" id="showCases" checked> הצג</label>
+      <button id="caseReload" title="לבקש מהיומן את הקריאות שוב">⟳</button></div>
+    <div id="cstat" class="muted">מחכה לקריאות מהיומן…</div>
+    <div class="row" id="dayRow" style="display:none"><select id="daySel"></select></div>
+    <div id="flags"></div>
+    <div id="legend"></div>
   </div>
 
   <div class="sec" id="listBox">
@@ -131,6 +155,8 @@ function initMap(){
   map.addListener('click',e=>{if(drawing)addPoint(e.latLng);});
   setupUi();
   loadRegions(true);
+  map.addListener('zoom_changed',placeCases);
+  setupCases();
 }
 window.initMap=initMap;
 
@@ -155,7 +181,7 @@ async function loadRegions(fit){
   regions={};
   if(d&&typeof d==='object')Object.keys(d).forEach(id=>{const r=d[id];if(r&&Array.isArray(r.path)&&r.path.length>=3)regions[id]=r;});
   Object.keys(regions).forEach(drawRegion);
-  renderList();showHit();
+  renderList();showHit();renderCases();
   if(fit&&Object.keys(regions).length){const b=new google.maps.LatLngBounds();Object.values(regions).forEach(r=>r.path.forEach(p=>b.extend(ll(p))));map.fitBounds(b);}
 }
 function drawRegion(id){
@@ -272,6 +298,134 @@ function showHit(){
   if(!lastHit)return;const box=$('result'),loc=lastHit.loc,name=lastHit.name;
   const who=whoCovers(loc);
   box.innerHTML='<b>'+name+'</b><br>'+(who.length?('באזור של: '+who.map(r=>'<span class="sw" style="display:inline-block;vertical-align:-2px;background:'+esc(r.color)+'"></span> <b>'+esc(r.tech)+'</b>'+(r.label?' ('+esc(r.label)+')':'')).join('<br>')+(who.length>1?'<br><span class="muted">העיר נמצאת ביותר מאזור אחד.</span>':'')):'לא נמצאת באף אזור שסומן.');
+}
+
+// ---------- open cases (sent by the diary tab that opened this map; kept in memory only) ----------
+// The diary runs inside NetSuite and answers a 'ready' message with the open cases. Nothing is saved here,
+// so customer details are only on this page while it is open from the diary.
+const DIARY_ORIGIN=/^https:\/\/([a-z0-9-]+\.)*netsuite\.com$/;
+let caseData=null,caseAsked=0,caseTimer=null,caseMarks=[],flagMarks=[],caseIw=null,hiddenTechs=new Set(),daySel='all';
+const geoCache={},geoBusy={};
+const DOW=['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳'];
+const hebD=s=>s?s.slice(8,10)+'/'+s.slice(5,7):'';
+const dayName=s=>{const d=new Date(s+'T12:00:00');return isNaN(d)?s:'יום '+DOW[d.getDay()]+' '+hebD(s);};
+
+function setupCases(){
+  $('showCases').onchange=renderCases;
+  $('caseReload').onclick=askCases;
+  $('daySel').onchange=()=>{daySel=$('daySel').value;renderCases();};
+  window.addEventListener('message',e=>{
+    if(!window.opener||e.source!==window.opener)return;
+    if(!DIARY_ORIGIN.test(e.origin)&&e.origin!==location.origin)return;
+    const d=e.data;if(!d||d.__dmap!=='cases')return;
+    clearTimeout(caseTimer);caseData=d.data||{closed:true};renderCases();
+  });
+  askCases();
+}
+function askCases(){
+  clearTimeout(caseTimer);
+  if(!window.opener||window.opener.closed){caseData=null;cstat('כדי לראות את הקריאות הפתוחות, פותחים את המפה מכפתור 🗺️ מפה ביומן ב-NetSuite.');renderCases();return;}
+  cstat('מבקש את הקריאות מהיומן…');
+  try{window.opener.postMessage({__dmap:'ready'},'*');}catch(e){}
+  caseTimer=setTimeout(()=>{if(!caseData)cstat('היומן לא שלח קריאות. סוגרים את הלשונית הזו ולוחצים שוב על 🗺️ מפה ביומן.');},5000);
+}
+function cstat(html){$('cstat').innerHTML=html;}
+function techColor(t){
+  const r=Object.values(regions).find(r=>r.tech===t);if(r&&r.color)return r.color;
+  const i=TECHS.indexOf(t);return COLORS[(i<0?TECHS.length:i)%COLORS.length];
+}
+function caseList(){
+  if(!caseData||!Array.isArray(caseData.cases))return [];
+  const tday=caseData.today||'';
+  return caseData.cases.filter(k=>daySel==='all'||(daySel==='late'?(!k.d||k.d<tday):k.d===daySel));
+}
+function caseLL(k){
+  if(Array.isArray(k.ll)&&k.ll.length>=2)return {lat:+k.ll[0],lng:+k.ll[1]};
+  const q=k.a||k.city;if(!q)return null;
+  if(geoCache[q]!==undefined)return geoCache[q];
+  if(!geoBusy[q]&&geocoder){geoBusy[q]=1;geocoder.geocode({address:q,region:'il',componentRestrictions:{country:'IL'}},(res,st)=>{
+    geoCache[q]=(st==='OK'&&res&&res[0])?{lat:res[0].geometry.location.lat(),lng:res[0].geometry.location.lng(),city:cityOfGeo(res[0])}:null;renderCases();});}
+  return null;
+}
+function cityOfGeo(g){const c=(g.address_components||[]).find(x=>x.types.indexOf('locality')>=0);return c?c.long_name:'';}
+function clearCases(){caseMarks.forEach(m=>m.setMap(null));flagMarks.forEach(m=>m.setMap(null));caseMarks=[];flagMarks=[];if(caseIw)caseIw.close();}
+let groups=[];
+function renderCases(){
+  if(!map)return;
+  clearCases();
+  const all=caseData&&Array.isArray(caseData.cases)?caseData.cases:null;
+  // day filter options
+  if(all){
+    const tday=caseData.today||'',days=[...new Set(all.map(k=>k.d).filter(d=>d&&d>=tday))].sort();
+    const late=all.filter(k=>!k.d||k.d<tday).length;
+    const opts=[['all','כל הקריאות הפתוחות ('+all.length+')']].concat(late?[['late','באיחור ('+late+')']]:[]).concat(days.map(d=>[d,(d===tday?'היום · ':'')+dayName(d)+' ('+all.filter(k=>k.d===d).length+')']));
+    if(!opts.some(o=>o[0]===daySel))daySel='all';
+    $('daySel').innerHTML=opts.map(o=>'<option value="'+esc(o[0])+'"'+(o[0]===daySel?' selected':'')+'>'+esc(o[1])+'</option>').join('');
+    $('dayRow').style.display='flex';
+    const t=caseData.at?new Date(caseData.at).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'}):'';
+    cstat(all.length+' קריאות פתוחות'+(t?' · עודכן ב-'+t:'')+(caseData.err?'<br><span class="flag">'+esc(caseData.err)+'</span>':'')+'<br>מתעדכן לבד כל 5 דקות כל עוד היומן פתוח.');
+  }else{
+    $('dayRow').style.display='none';
+    if(caseData&&caseData.closed)cstat('היומן סגור כרגע. פותחים אותו ב-NetSuite ולוחצים כאן על ⟳.');
+  }
+  const list=caseList();
+  // group by city (or geocoded place) and flag a city where 2+ technicians have cases of the same kind (barcode / other)
+  const byKey={};let noPlace=0;
+  list.forEach(k=>{const p=caseLL(k);if(!p){if(!(k.a||k.city)||geoCache[k.a||k.city]===null)noPlace++;return;}
+    const city=k.city||p.city||k.a;const key=city;(byKey[key]=byKey[key]||{city,ll:{lat:p.lat,lng:p.lng},cases:[]}).cases.push(k);});
+  groups=Object.values(byKey);
+  groups.forEach(g=>{const cat={};g.cases.forEach(k=>{const c=k.bc?'B':'N';(cat[c]=cat[c]||new Set()).add(k.t);});
+    g.flagCats=Object.keys(cat).filter(c=>cat[c].size>1);g.flagTechs={};g.flagCats.forEach(c=>g.flagTechs[c]=[...cat[c]]);});
+  // legend
+  const cnt={};list.forEach(k=>cnt[k.t]=(cnt[k.t]||0)+1);
+  const techs=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]);
+  $('legend').innerHTML=techs.map(t=>'<div class="crow'+(hiddenTechs.has(t)?' off':'')+'" data-t="'+esc(t)+'" title="לחיצה מסתירה או מחזירה את הקריאות של הטכנאי"><span class="sw" style="border-radius:50%;background:'+esc(techColor(t))+'"></span>'+esc(t)+'<span class="n">'+cnt[t]+'</span></div>').join('')
+    +(noPlace?'<div class="muted">'+noPlace+' קריאות בלי כתובת שאפשר למקם.</div>':'');
+  [...$('legend').querySelectorAll('.crow')].forEach(el=>el.onclick=()=>{const t=el.dataset.t;hiddenTechs.has(t)?hiddenTechs.delete(t):hiddenTechs.add(t);renderCases();});
+  // flagged cities
+  const fl=groups.filter(g=>g.flagCats.length);
+  $('flags').innerHTML=fl.length?('<div class="flag" style="margin:6px 0 3px">⚠️ ערים עם קריאות של יותר מטכנאי אחד: '+fl.length+'</div>'+fl.map((g,i)=>'<div class="frow" data-i="'+groups.indexOf(g)+'"><b>'+esc(g.city)+'</b> · '+g.flagCats.map(c=>esc(g.flagTechs[c].join(' + '))+(c==='B'?' (ברקוד)':'')).join(' · ')+'</div>').join(''))
+    :(list.length?'<div class="muted" style="margin:6px 0">אין עיר שנכנסים אליה שני טכנאים 👍</div>':'');
+  [...$('flags').querySelectorAll('.frow')].forEach(el=>el.onclick=()=>{const g=groups[+el.dataset.i];map.setCenter(g.ll);if(map.getZoom()<12)map.setZoom(12);});
+  if(!$('showCases').checked)return;
+  // markers
+  groups.forEach(g=>{
+    const vis=g.cases.filter(k=>!hiddenTechs.has(k.t));
+    g.marks=vis.map(k=>{const flagged=g.flagCats.indexOf(k.bc?'B':'N')>=0;
+      const m=new google.maps.Marker({map,position:g.ll,zIndex:flagged?7:6,title:k.c+' · '+k.t,
+        icon:{path:google.maps.SymbolPath.CIRCLE,scale:flagged?8:7,fillColor:techColor(k.t),fillOpacity:1,strokeColor:flagged?'#dc2626':'#ffffff',strokeWeight:flagged?3:1.5}});
+      m.addListener('click',()=>openCase(k,g,m));caseMarks.push(m);return m;});
+    if(g.flagCats.length&&vis.length){const f=new google.maps.Marker({map,position:g.ll,clickable:false,zIndex:8,icon:{path:google.maps.SymbolPath.CIRCLE,scale:0},
+      label:{text:'⚠️ '+g.city,fontSize:'12px',fontWeight:'800',color:'#b91c1c'}});g.flagMark=f;flagMarks.push(f);}
+  });
+  placeCases();
+}
+// spread the dots of one city on a small ring so each one can be clicked, at any zoom
+function placeCases(){
+  if(!map||!groups.length)return;
+  const z=map.getZoom();
+  groups.forEach(g=>{
+    const ms=g.marks||[];if(!ms.length)return;
+    const mpp=156543.03392*Math.cos(g.ll.lat*Math.PI/180)/Math.pow(2,z);
+    const n=ms.length,rpx=n===1?0:Math.max(10,n*3.6),r=rpx*mpp,c=new google.maps.LatLng(g.ll);
+    ms.forEach((m,i)=>m.setPosition(n===1?c:google.maps.geometry.spherical.computeOffset(c,r,360*i/n)));
+    if(g.flagMark)g.flagMark.setPosition(google.maps.geometry.spherical.computeOffset(c,(rpx+16)*mpp,0));
+  });
+}
+function openCase(k,g,m){
+  const tday=(caseData&&caseData.today)||'';
+  const when=!k.d?'בלי תאריך':k.d<tday?'באיחור ('+hebD(k.d)+')':k.d===tday?'היום':dayName(k.d);
+  const others=g.cases.filter(x=>x!==k);
+  const flagged=g.flagCats.indexOf(k.bc?'B':'N')>=0;
+  let h='<div class="iw"><div class="cn">'+esc(k.c)+(k.s?' <span class="muted" style="font-weight:400">SLA '+esc(k.s)+'</span>':'')+'</div>'
+    +(k.cust?'<div class="cu">'+esc(k.cust)+'</div>':'')
+    +'<div><span class="chip '+(k.k==='התקנה'?'inst':'fault')+'">'+esc(k.k||'')+'</span>'+(k.p?'<span class="chip">'+esc(k.p)+'</span>':'')+'</div>'
+    +'<div><span class="sw" style="display:inline-block;vertical-align:-2px;border-radius:50%;background:'+esc(techColor(k.t))+'"></span> <b>'+esc(k.t)+'</b> · '+esc(g.city)+' · '+esc(when)+'</div>'
+    +(flagged?'<div class="flag" style="margin-top:4px">⚠️ בעיר הזו יש קריאות של: '+esc(g.flagTechs[k.bc?'B':'N'].join(', '))+'</div>':'');
+  if(others.length)h+='<div class="oth">עוד בעיר: '+others.slice(0,8).map(x=>esc(x.c)+' ('+esc(x.t)+')').join(', ')+(others.length>8?' ועוד '+(others.length-8):'')+'</div>';
+  h+='</div>';
+  if(!caseIw)caseIw=new google.maps.InfoWindow();
+  caseIw.setContent(h);caseIw.open(map,m);
 }
 </script>
 </body>
