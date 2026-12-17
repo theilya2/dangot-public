@@ -155,7 +155,7 @@ async function loadRegions(fit){
   regions={};
   if(d&&typeof d==='object')Object.keys(d).forEach(id=>{const r=d[id];if(r&&Array.isArray(r.path)&&r.path.length>=3)regions[id]=r;});
   Object.keys(regions).forEach(drawRegion);
-  renderList();
+  renderList();showHit();
   if(fit&&Object.keys(regions).length){const b=new google.maps.LatLngBounds();Object.values(regions).forEach(r=>r.path.forEach(p=>b.extend(ll(p))));map.fitBounds(b);}
 }
 function drawRegion(id){
@@ -262,10 +262,15 @@ function search(){
     if(map.getZoom()>12)map.setZoom(12);
     if(searchMarker)searchMarker.setMap(null);
     searchMarker=new google.maps.Marker({map,position:loc,zIndex:8,title:g.formatted_address});
-    const who=whoCovers(loc);
-    const name=esc(g.formatted_address.replace(/,?\s*ישראל$/,''));
-    box.innerHTML='<b>'+name+'</b><br>'+(who.length?('באזור של: '+who.map(r=>'<span class="sw" style="display:inline-block;vertical-align:-2px;background:'+esc(r.color)+'"></span> <b>'+esc(r.tech)+'</b>'+(r.label?' ('+esc(r.label)+')':'')).join('<br>')+(who.length>1?'<br><span class="muted">העיר נמצאת ביותר מאזור אחד.</span>':'')):'לא נמצאת באף אזור שסומן.');
+    lastHit={loc,name:esc(g.formatted_address.replace(/,?\s*ישראל$/,''))};
+    showHit();
   });
+}
+let lastHit=null;
+function showHit(){
+  if(!lastHit)return;const box=$('result'),loc=lastHit.loc,name=lastHit.name;
+  const who=whoCovers(loc);
+  box.innerHTML='<b>'+name+'</b><br>'+(who.length?('באזור של: '+who.map(r=>'<span class="sw" style="display:inline-block;vertical-align:-2px;background:'+esc(r.color)+'"></span> <b>'+esc(r.tech)+'</b>'+(r.label?' ('+esc(r.label)+')':'')).join('<br>')+(who.length>1?'<br><span class="muted">העיר נמצאת ביותר מאזור אחד.</span>':'')):'לא נמצאת באף אזור שסומן.');
 }
 </script>
 </body>
