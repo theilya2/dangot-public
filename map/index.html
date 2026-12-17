@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מפת אזורי טכנאים — Dangot</title>
+<style>
+  html,body{margin:0;height:100%;font-family:system-ui,'Segoe UI',Arial,sans-serif;color:#0f172a}
+  #map{position:absolute;inset:0}
+  #panel{position:absolute;top:10px;right:10px;z-index:5;width:300px;max-height:calc(100% - 20px);overflow:auto;background:rgba(255,255,255,.97);
+    border:1px solid #d8dfe8;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.18);padding:12px 14px;font-size:14px}
+  #panel h3{margin:0 0 8px;color:#0D3B66;font-size:16px}
+  .row{display:flex;gap:6px;margin:6px 0;align-items:center}
+  input,select,button{font:inherit}
+  input[type=text]{flex:1;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;min-width:0}
+  select{padding:5px 6px;border:1px solid #cbd5e1;border-radius:8px;flex:1}
+  button{padding:6px 10px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:8px;cursor:pointer}
+  button.pri{background:#0D3B66;color:#fff;border-color:#0D3B66}
+  button.dan{color:#b91c1c;border-color:#fecaca;background:#fff5f5}
+  button:disabled{opacity:.5;cursor:default}
+  #result{margin:6px 0 2px;padding:8px;border-radius:8px;background:#f1f5f9;display:none;line-height:1.45}
+  .sec{border-top:1px solid #eef1f5;margin-top:10px;padding-top:10px}
+  .lrow{display:flex;align-items:center;gap:8px;margin:4px 0;cursor:pointer;padding:2px 4px;border-radius:6px}
+  .lrow:hover{background:#f1f5f9}
+  .sw{width:14px;height:14px;border-radius:4px;flex:none;border:1px solid rgba(0,0,0,.25)}
+  .muted{color:#64748b;font-size:12.5px}
+  #hint{display:none;position:absolute;bottom:18px;left:50%;transform:translateX(-50%);z-index:6;background:#0D3B66;color:#fff;
+    padding:8px 14px;border-radius:10px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+  #msg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#f8fafc;z-index:10;padding:20px;text-align:center;line-height:1.6}
+  .colors{display:flex;gap:5px;flex-wrap:wrap}
+  .colors span{width:20px;height:20px;border-radius:5px;cursor:pointer;border:2px solid transparent}
+  .colors span.on{border-color:#0f172a}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="msg"></div>
+<div id="hint"></div>
+<div id="panel">
+  <h3>מפת אזורי טכנאים</h3>
+
+  <div class="row">
+    <input type="text" id="q" placeholder="חיפוש עיר, למשל: רחובות">
+    <button class="pri" id="qbtn">חפש</button>
+  </div>
+  <div id="result"></div>
+
+  <div class="sec" id="editBox" style="display:none">
+    <b id="editTitle">אזור חדש</b>
+    <div class="row"><select id="tech"></select></div>
+    <div class="row"><input type="text" id="techOther" placeholder="או שם אחר" style="display:none"></div>
+    <div class="row"><input type="text" id="label" placeholder="שם האזור (לא חובה), למשל: צפון מערב"></div>
+    <div class="colors" id="colors"></div>
+    <div class="muted" style="margin:6px 0">אפשר לגרור את הנקודות של האזור כדי לשנות אותו.</div>
+    <div class="row">
+      <button class="pri" id="saveBtn">שמור</button>
+      <button id="cancelBtn">ביטול</button>
+      <button class="dan" id="delBtn">מחק אזור</button>
+    </div>
+  </div>
+
+  <div class="sec" id="listBox">
+    <div class="row">
+      <button class="pri" id="drawBtn">✏️ צייר אזור חדש</button>
+      <button id="reloadBtn" title="טען מחדש">⟳</button>
+    </div>
+    <div id="list"></div>
+    <div id="seedBox" style="display:none" class="muted">
+      עוד לא נשמרו אזורים. <button id="seedBtn">טען את האזורים הקודמים כנקודת התחלה</button>
+    </div>
+  </div>
+</div>
+
+<script src="key.js"></script>
+<script>
+const FB='https://diary-dangot-default-rtdb.europe-west1.firebasedatabase.app';
+const TECHS=['ירון דוקטורי','בוריס קנובל','מתן מינץ','יאיר לויאני','ירון אלמליח','דימיטרי דוידוף','יורם נתן','שי בוסקילה','גיא אלתר'];
+const COLORS=['#2563eb','#059669','#d97706','#dc2626','#7c3aed','#db2777','#ea580c','#0891b2','#65a30d','#475569'];
+const HOME={"ירון דוקטורי":"קרית אתא","בוריס קנובל":"נוף הגליל","מתן מינץ":"זכרון יעקב","יאיר לויאני":"גני תקווה","ירון אלמליח":"בת ים","יורם נתן":"באר יעקב","שי בוסקילה":"יבנה","גיא אלתר":"נתיבות","דימיטרי דוידוף":"קדימה"};
+const HOMEC={"קרית אתא":[32.81,35.11],"נוף הגליל":[32.70,35.32],"זכרון יעקב":[32.57,34.95],"גני תקווה":[32.06,34.87],"בת ים":[32.02,34.75],"באר יעקב":[31.94,34.83],"יבנה":[31.88,34.74],"נתיבות":[31.42,34.59],"קדימה":[32.28,34.92]};
+// Starting point only (the earlier fixed map). Saved to Firebase on request.
+const SEED=[
+ {label:"צפון מזרח",tech:"בוריס קנובל",color:"#2563eb",path:[[33.28,35.58],[33.12,35.80],[32.68,35.68],[32.50,35.50],[32.55,35.25],[32.95,35.25],[33.10,35.33]]},
+ {label:"צפון מערב",tech:"ירון דוקטורי",color:"#059669",path:[[33.08,35.11],[33.00,35.28],[32.55,35.25],[32.52,34.98],[32.70,34.95],[32.92,35.07]]},
+ {label:"השרון",tech:"מתן מינץ",color:"#d97706",path:[[32.55,35.25],[32.52,34.98],[32.33,34.85],[32.12,34.80],[32.12,35.08],[32.45,35.18]]},
+ {label:"המרכז",tech:"יאיר לויאני",color:"#dc2626",path:[[32.12,34.80],[31.93,34.70],[31.86,34.96],[32.00,35.08],[32.12,35.08]]},
+ {label:"המרכז",tech:"ירון אלמליח",color:"#be123c",path:[[32.12,34.80],[31.93,34.70],[31.86,34.96],[32.00,35.08],[32.12,35.08]]},
+ {label:"שפלה",tech:"שי בוסקילה",color:"#7c3aed",path:[[31.93,34.70],[31.66,34.57],[31.52,34.90],[31.74,35.00],[31.86,34.96]]},
+ {label:"ירושלים",tech:"יורם נתן",color:"#db2777",path:[[31.86,34.96],[31.74,35.00],[31.70,35.38],[31.98,35.30],[32.00,35.08]]},
+ {label:"דרום",tech:"גיא אלתר",color:"#ea580c",path:[[31.66,34.57],[31.52,34.90],[31.70,35.38],[31.00,35.37],[30.61,35.20],[30.61,34.55],[30.90,34.37],[31.33,34.27]]}
+];
+
+const $=id=>document.getElementById(id);
+let map,geocoder,searchMarker=null;
+let regions={};          // id -> {tech,label,color,path,_poly,_lbl}
+let editing=null;        // {id|null, poly}
+let drawing=null;        // {pts:[], line, markers:[]}
+let pickedColor=COLORS[0];
+
+function fbUrl(p){return FB+p+'.json';}
+async function fbGet(p){const r=await fetch(fbUrl(p),{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
+async function fbPut(p,v){const r=await fetch(fbUrl(p),{method:'PUT',body:JSON.stringify(v)});if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
+async function fbPost(p,v){const r=await fetch(fbUrl(p),{method:'POST',body:JSON.stringify(v)});if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}
+async function fbDel(p){const r=await fetch(fbUrl(p),{method:'DELETE'});if(!r.ok)throw new Error('HTTP '+r.status);}
+
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ll=p=>({lat:p[0],lng:p[1]});
+function pathOf(poly){return poly.getPath().getArray().map(x=>[+x.lat().toFixed(5),+x.lng().toFixed(5)]);}
+function centroid(path){let a=0,x=0,y=0;for(let i=0,j=path.length-1;i<path.length;j=i++){const f=path[j][1]*path[i][0]-path[i][1]*path[j][0];a+=f;x+=(path[j][1]+path[i][1])*f;y+=(path[j][0]+path[i][0])*f;}
+  if(Math.abs(a)<1e-12){let s=[0,0];path.forEach(p=>{s[0]+=p[0];s[1]+=p[1];});return {lat:s[0]/path.length,lng:s[1]/path.length};}
+  a*=3;return {lat:y/a,lng:x/a};}
+function hint(t){const h=$('hint');if(t){h.textContent=t;h.style.display='block';}else h.style.display='none';}
+function showMsg(html){const m=$('msg');m.innerHTML=html;m.style.display='flex';}
+
+// ---------- boot ----------
+(function boot(){
+  const key=window.MAPS_KEY;
+  if(!key||/PASTE_KEY_HERE/.test(key)){showMsg('<div><b>חסר מפתח Google Maps.</b><br>צריך להדביק את המפתח בקובץ <code>map/key.js</code> בריפו dangot-public.</div>');return;}
+  window.gm_authFailure=()=>showMsg('<div><b>Google Maps דחה את המפתח.</b><br>בודקים שהמפתח בקובץ key.js נכון ושהכתובת של הדף מותרת בהגבלות שלו (שינוי הגבלות נכנס לתוקף תוך כ-5 דקות).</div>');
+  const s=document.createElement('script');
+  s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(key)+'&libraries=geometry&callback=initMap&language=iw&region=IL&loading=async';
+  s.async=true;document.head.appendChild(s);
+})();
+
+function initMap(){
+  map=new google.maps.Map($('map'),{center:{lat:31.6,lng:34.9},zoom:8,mapTypeControl:true,streetViewControl:false,fullscreenControl:true,clickableIcons:false,gestureHandling:'greedy'});
+  geocoder=new google.maps.Geocoder();
+  Object.keys(HOME).forEach(t=>{const c=HOMEC[HOME[t]];if(!c)return;
+    const m=new google.maps.Marker({map,position:ll(c),label:{text:'🏠',fontSize:'16px'},icon:{path:google.maps.SymbolPath.CIRCLE,scale:0},title:t+' — '+HOME[t],zIndex:5});
+    const iw=new google.maps.InfoWindow({content:'<b>'+esc(t)+'</b><br>🏠 '+esc(HOME[t])});m.addListener('click',()=>iw.open(map,m));});
+  map.addListener('click',e=>{if(drawing)addPoint(e.latLng);});
+  setupUi();
+  loadRegions(true);
+}
+window.initMap=initMap;
+
+function setupUi(){
+  $('tech').innerHTML=TECHS.map(t=>'<option>'+esc(t)+'</option>').join('')+'<option value="__other">אחר…</option>';
+  $('tech').onchange=()=>{$('techOther').style.display=$('tech').value==='__other'?'block':'none';};
+  $('colors').innerHTML=COLORS.map(c=>'<span data-c="'+c+'" style="background:'+c+'"></span>').join('');
+  $('colors').onclick=e=>{const c=e.target.dataset&&e.target.dataset.c;if(c)setColor(c);};
+  $('qbtn').onclick=search;$('q').onkeydown=e=>{if(e.key==='Enter')search();};
+  $('drawBtn').onclick=startDraw;$('reloadBtn').onclick=()=>loadRegions(false);
+  $('saveBtn').onclick=saveEdit;$('cancelBtn').onclick=cancelEdit;$('delBtn').onclick=deleteEdit;
+  $('seedBtn').onclick=seed;
+  document.addEventListener('keydown',e=>{if(!drawing)return;if(e.key==='Escape')cancelEdit();if(e.key==='Enter')finishDraw();});
+}
+function setColor(c){pickedColor=c;[...$('colors').children].forEach(s=>s.classList.toggle('on',s.dataset.c===c));
+  if(editing&&editing.poly)editing.poly.setOptions({fillColor:c,strokeColor:c});}
+
+// ---------- regions ----------
+async function loadRegions(fit){
+  let d;try{d=await fbGet('/regions');}catch(e){alert('שגיאה בטעינת האזורים: '+e.message);return;}
+  Object.values(regions).forEach(r=>{r._poly&&r._poly.setMap(null);r._lbl&&r._lbl.setMap(null);});
+  regions={};
+  if(d&&typeof d==='object')Object.keys(d).forEach(id=>{const r=d[id];if(r&&Array.isArray(r.path)&&r.path.length>=3)regions[id]=r;});
+  Object.keys(regions).forEach(drawRegion);
+  renderList();
+  if(fit&&Object.keys(regions).length){const b=new google.maps.LatLngBounds();Object.values(regions).forEach(r=>r.path.forEach(p=>b.extend(ll(p))));map.fitBounds(b);}
+}
+function drawRegion(id){
+  const r=regions[id];
+  r._poly=new google.maps.Polygon({map,paths:r.path.map(ll),strokeColor:r.color,strokeWeight:2,strokeOpacity:.9,fillColor:r.color,fillOpacity:.22,zIndex:1});
+  r._poly.addListener('click',e=>{if(drawing){addPoint(e.latLng);return;}if(!editing)startEdit(id);});
+  r._lbl=new google.maps.Marker({map,position:centroid(r.path),icon:{path:google.maps.SymbolPath.CIRCLE,scale:0},zIndex:3,clickable:false,
+    label:{text:r.tech+(r.label?' · '+r.label:''),fontSize:'12px',fontWeight:'800',color:'#0f172a'}});
+}
+function renderList(){
+  const ids=Object.keys(regions).sort((a,b)=>(regions[a].tech||'').localeCompare(regions[b].tech||'','he'));
+  $('seedBox').style.display=ids.length?'none':'block';
+  $('list').innerHTML=ids.length?ids.map(id=>{const r=regions[id];return '<div class="lrow" data-id="'+id+'"><span class="sw" style="background:'+esc(r.color)+'"></span><div><b>'+esc(r.tech)+'</b>'+(r.label?' <span class="muted">'+esc(r.label)+'</span>':'')+'</div></div>';}).join(''):'';
+  [...$('list').children].forEach(el=>el.onclick=()=>{if(drawing||editing)return;const r=regions[el.dataset.id];const b=new google.maps.LatLngBounds();r.path.forEach(p=>b.extend(ll(p)));map.fitBounds(b);startEdit(el.dataset.id);});
+}
+async function seed(){
+  if(!confirm('לשמור את 8 האזורים של המפה הקודמת כנקודת התחלה? אחר כך אפשר לשנות כל אחד.'))return;
+  try{for(const r of SEED)await fbPost('/regions',{...r,updated:Date.now()});}catch(e){alert('שגיאה בשמירה: '+e.message);}
+  loadRegions(true);
+}
+
+// ---------- drawing ----------
+function startDraw(){
+  if(editing||drawing)return;
+  drawing={pts:[],markers:[],line:new google.maps.Polyline({map,path:[],strokeColor:'#0f172a',strokeWeight:2,clickable:false})};
+  map.setOptions({draggableCursor:'crosshair',disableDoubleClickZoom:true});
+  $('drawBtn').disabled=true;
+  hint('לוחצים על המפה כדי לסמן את גבולות האזור. לסיום: לחיצה על הנקודה הראשונה או Enter. ביטול: Esc');
+}
+function addPoint(latLng){
+  if(drawing.pts.length>=3){const f=drawing.pts[0];const pxA=map.getProjection().fromLatLngToPoint(f),pxB=map.getProjection().fromLatLngToPoint(latLng);
+    const scale=Math.pow(2,map.getZoom());if(Math.hypot((pxA.x-pxB.x)*scale,(pxA.y-pxB.y)*scale)<12){finishDraw();return;}}
+  drawing.pts.push(latLng);drawing.line.setPath(drawing.pts);
+  const m=new google.maps.Marker({map,position:latLng,icon:{path:google.maps.SymbolPath.CIRCLE,scale:5,fillColor:'#fff',fillOpacity:1,strokeColor:'#0f172a',strokeWeight:2},zIndex:9});
+  if(drawing.pts.length===1)m.addListener('click',()=>{if(drawing&&drawing.pts.length>=3)finishDraw();});
+  drawing.markers.push(m);
+}
+function clearDrawing(){if(!drawing)return;drawing.line.setMap(null);drawing.markers.forEach(m=>m.setMap(null));drawing=null;
+  map.setOptions({draggableCursor:null,disableDoubleClickZoom:false});$('drawBtn').disabled=false;hint('');}
+function finishDraw(){
+  if(!drawing)return;if(drawing.pts.length<3){alert('צריך לפחות 3 נקודות');return;}
+  const pts=drawing.pts.slice();clearDrawing();
+  const poly=new google.maps.Polygon({map,paths:pts,editable:true,strokeColor:pickedColor,strokeWeight:2,fillColor:pickedColor,fillOpacity:.3,zIndex:4});
+  editing={id:null,poly};openEditor(null);
+}
+
+// ---------- editing ----------
+function openEditor(id){
+  const r=id?regions[id]:null;
+  $('editTitle').textContent=r?'עריכת אזור':'אזור חדש — בחר טכנאי ושמור';
+  const t=r?r.tech:TECHS[0];
+  if(TECHS.includes(t)){$('tech').value=t;$('techOther').style.display='none';$('techOther').value='';}
+  else{$('tech').value='__other';$('techOther').style.display='block';$('techOther').value=t||'';}
+  $('label').value=r?(r.label||''):'';
+  setColor(r?r.color:COLORS[Object.keys(regions).length%COLORS.length]);
+  $('delBtn').style.display=r?'inline-block':'none';
+  $('editBox').style.display='block';$('drawBtn').disabled=true;
+  hint('אפשר לגרור נקודות כדי לשנות את הגבול. לחיצה על נקודה באמצע קו מוסיפה נקודה.');
+}
+function startEdit(id){
+  const r=regions[id];r._poly.setOptions({editable:true,fillOpacity:.3,zIndex:4});
+  editing={id,poly:r._poly};openEditor(id);
+}
+function closeEditor(){$('editBox').style.display='none';$('drawBtn').disabled=false;hint('');editing=null;}
+function cancelEdit(){
+  if(drawing){clearDrawing();return;}
+  if(!editing)return;
+  if(editing.id){const r=regions[editing.id];r._poly.setOptions({editable:false,fillOpacity:.22,zIndex:1,fillColor:r.color,strokeColor:r.color});r._poly.setPath(r.path.map(ll));}
+  else editing.poly.setMap(null);
+  closeEditor();
+}
+async function saveEdit(){
+  if(!editing)return;
+  let tech=$('tech').value==='__other'?$('techOther').value.trim():$('tech').value;
+  if(!tech){alert('צריך לבחור טכנאי');return;}
+  const rec={tech,label:$('label').value.trim(),color:pickedColor,path:pathOf(editing.poly),updated:Date.now()};
+  if(rec.path.length<3){alert('לאזור צריכות להיות לפחות 3 נקודות');return;}
+  $('saveBtn').disabled=true;
+  try{
+    if(editing.id)await fbPut('/regions/'+editing.id,rec);else await fbPost('/regions',rec);
+  }catch(e){alert('שגיאה בשמירה: '+e.message);$('saveBtn').disabled=false;return;}
+  $('saveBtn').disabled=false;
+  if(!editing.id)editing.poly.setMap(null);
+  closeEditor();await loadRegions(false);
+}
+async function deleteEdit(){
+  if(!editing||!editing.id)return;const r=regions[editing.id];
+  if(!confirm('למחוק את האזור של '+r.tech+(r.label?' ('+r.label+')':'')+'? זה מוחק אותו לכל הצוות.'))return;
+  try{await fbDel('/regions/'+editing.id);}catch(e){alert('שגיאה במחיקה: '+e.message);return;}
+  closeEditor();await loadRegions(false);
+}
+
+// ---------- city search ----------
+function whoCovers(latLng){
+  return Object.keys(regions).filter(id=>google.maps.geometry.poly.containsLocation(latLng,regions[id]._poly)).map(id=>regions[id]);
+}
+function search(){
+  const q=$('q').value.trim();if(!q)return;
+  const box=$('result');box.style.display='block';box.textContent='מחפש…';
+  geocoder.geocode({address:q,region:'il',componentRestrictions:{country:'IL'}},(res,status)=>{
+    if(status!=='OK'||!res||!res.length){box.textContent=status==='ZERO_RESULTS'?'לא נמצא מקום בשם הזה.':'החיפוש נכשל ('+status+').';return;}
+    const g=res[0],loc=g.geometry.location;
+    if(g.geometry.viewport)map.fitBounds(g.geometry.viewport);else{map.setCenter(loc);map.setZoom(12);}
+    if(map.getZoom()>12)map.setZoom(12);
+    if(searchMarker)searchMarker.setMap(null);
+    searchMarker=new google.maps.Marker({map,position:loc,zIndex:8,title:g.formatted_address});
+    const who=whoCovers(loc);
+    const name=esc(g.formatted_address.replace(/,?\s*ישראל$/,''));
+    box.innerHTML='<b>'+name+'</b><br>'+(who.length?('באזור של: '+who.map(r=>'<span class="sw" style="display:inline-block;vertical-align:-2px;background:'+esc(r.color)+'"></span> <b>'+esc(r.tech)+'</b>'+(r.label?' ('+esc(r.label)+')':'')).join('<br>')+(who.length>1?'<br><span class="muted">העיר נמצאת ביותר מאזור אחד.</span>':'')):'לא נמצאת באף אזור שסומן.');
+  });
+}
+</script>
+</body>
+</html>
